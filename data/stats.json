@@ -1,0 +1,43 @@
+{
+  "models": [
+    "gpt-4o-mini"
+  ],
+  "total_attempts": 120,
+  "api_errors": 0,
+  "graded": 120,
+  "passed": 25,
+  "failed": 95,
+  "pass_rate": 0.2083,
+  "by_difficulty": {
+    "easy": {
+      "graded": 40,
+      "passed": 21,
+      "pass_rate": 0.525
+    },
+    "medium": {
+      "graded": 40,
+      "passed": 4,
+      "pass_rate": 0.1
+    },
+    "hard": {
+      "graded": 40,
+      "passed": 0,
+      "pass_rate": 0.0
+    }
+  },
+  "fail_reasons": {
+    "job_window": 28,
+    "overlap": 22,
+    "maintenance": 45
+  },
+  "tasks": 30,
+  "tasks_mixed_pass_fail": 3,
+  "tasks_all_pass": 5,
+  "tasks_all_fail": 22,
+  "dataset": {
+    "kept_samples": 9,
+    "duplicate_pass_dropped": 16,
+    "failed_dropped": 95,
+    "rejected_examples_saved": 9
+  }
+}

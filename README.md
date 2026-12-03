@@ -62,4 +62,56 @@ Lệnh `task` in dữ liệu task và prompt dưới dạng JSON. Hai lệnh `ve
 
 Trong Python, dùng `make_task(seed, difficulty)` để tạo task, gửi `build_prompt(task)` cho model rồi gọi `verify(task, raw_response)` trên câu trả lời nguyên văn. Kết quả có `passed`, `reason` và `detail` để lưu log từng lượt. Khi lưu task có thể dùng `dataclasses.asdict(task)` để giữ lại đầy đủ ràng buộc đã chấm.
 
-Environment hiện mô phỏng một máy và thời lượng theo slot cố định. Các số trên đo verifier và khả năng giải của task bằng bộ giải đối chứng. Tỉ lệ PASS của model và dataset sẽ được đo ở phần sinh dữ liệu.
+Environment hiện mô phỏng một máy và thời lượng theo slot cố định. Các số trên đo verifier và khả năng giải của task bằng bộ giải đối chứng. Tỉ lệ PASS của model và dataset được đo ở phần dưới.
+
+### Sinh và lọc dataset
+
+[`generate_dataset.py`](generate_dataset.py) gửi `build_prompt(task)` cho model, đưa nguyên văn câu trả lời vào `verify` và ghi từng lượt ngay vào log. Lượt gọi model lỗi được ghi `status: "api_error"`, không tính là FAIL, và được gọi lại khi chạy lệnh `run` lần nữa. Lệnh `export` chỉ đọc log để tạo dataset và số liệu.
+
+```powershell
+# Key đặt trong .env (đã có trong .gitignore): OPENAI_API_KEY=...
+python generate_dataset.py run --provider openai --model gpt-4o-mini --delay 1
+python generate_dataset.py export
+python -m unittest discover -s tests
+```
+
+Cấu hình đã chạy ngày 2026-12-03 với Python 3.14.8: seed `0–9` × `easy`/`medium`/`hard` × 4 lượt = 30 task, 120 lượt. Mỗi lượt là một tin nhắn user, không có system prompt, `temperature` 0.7. Script còn hỗ trợ `github`, `groq`, `openrouter`, `gemini` và `ollama`, nhưng các provider này **chưa được chạy**.
+
+| File | Nội dung |
+|---|---|
+| [`data/runs.jsonl`](data/runs.jsonl) | 120 dòng, mỗi lượt một dòng: task ID, seed, mức khó, lượt, model, thời điểm, phản hồi gốc, `passed`, `reason`, `detail`, độ trễ |
+| [`data/dataset.jsonl`](data/dataset.jsonl) | 9 mẫu giữ: prompt và câu trả lời dạng `messages`, verdict, toàn bộ ràng buộc task |
+| [`data/rejected.jsonl`](data/rejected.jsonl) | 9 mẫu loại, tối đa 3 mẫu cho mỗi lý do, cùng định dạng và kèm lý do |
+| [`data/stats.json`](data/stats.json) | Số liệu bên dưới, do `export` tính từ log |
+
+**Kết quả** với `gpt-4o-mini`:
+
+| Mức | Lượt chấm | PASS | Tỉ lệ PASS |
+|---|---|---|---|
+| easy | 40 | 21 | 52,5% |
+| medium | 40 | 4 | 10,0% |
+| hard | 40 | 0 | 0,0% |
+| **Tổng** | **120** | **25** | **20,8%** |
+
+- **120 lượt, 0 lượt lỗi API**, cả 120 lượt đều được chấm. Khoảng tin cậy Wilson 95% của tỉ lệ PASS tổng là khoảng 14,5–29,0%.
+- **Giữ 9 mẫu.** 25 lượt PASS trừ đi 16 lượt trả về đúng lịch đã có cho cùng task; các lượt trùng được so theo task ID và lịch đã chuẩn hóa.
+- **Loại 111 lượt**, gồm 95 lượt FAIL và 16 lượt PASS trùng. Lý do FAIL: `maintenance` 45, `job_window` 28, `overlap` 22. Không lượt nào sai định dạng JSON.
+- Trong 30 task: 5 task PASS cả 4 lượt, 22 task FAIL cả 4 lượt, **3 task có cả PASS lẫn FAIL**.
+
+Tính lại từ log mà không gọi model:
+
+```powershell
+python -c "import json; from lab_environment import make_task, verify; rows=[json.loads(l) for l in open('data/runs.jsonl', encoding='utf-8')]; print(len(rows), sum(verify(make_task(r['seed'], r['difficulty']), r['raw_response']).passed for r in rows))"
+```
+
+Lệnh này chấm lại cả 120 phản hồi gốc và in `120 25`. Kết quả chấm lại khớp `reason` đã ghi ở cả 120 dòng.
+
+**Giới hạn của dataset**
+
+- **Model không miễn phí.** Đề yêu cầu model miễn phí, nhưng lần chạy này dùng OpenAI API, có tính phí, vì nhóm chưa có key của provider miễn phí. Chưa chạy với model miễn phí nào.
+- **Dataset nhỏ và lệch về task dễ.** 8/9 mẫu là `easy`, 1 mẫu `medium`, không có mẫu `hard`, và chỉ phủ 8 task khác nhau. Dataset không đại diện cho các task có giờ bảo trì nhiều ràng buộc.
+- **Ít task ở độ khó vừa sức model.** Chỉ 3/30 task có cả PASS lẫn FAIL. Với `gpt-4o-mini`, `medium` và `hard` gần như luôn sai, nên muốn có thêm tín hiệu thì cần model mạnh hơn, nhiều lượt hơn hoặc thang độ khó mịn hơn.
+- **Lý do FAIL là luật đầu tiên bị vi phạm**, theo thứ tự khung giờ → bảo trì → chồng lịch → phụ thuộc. Vì vậy số lỗi `prerequisite` bị che, và một lịch có thể vi phạm nhiều luật hơn số ghi trong log.
+- **PASS chỉ có nghĩa là lịch hợp lệ**, không có nghĩa là lịch tối ưu. Chỉ dùng một model, một mẫu prompt, một mức `temperature` và một lần chạy. Lịch giống hệt nhau đã được gộp, nhưng hai lịch hợp lệ chỉ khác một slot vẫn được giữ cả hai.
+
+Phần sinh dataset có dùng AI coding assistant (Claude Code) để viết script, test, chạy sinh dữ liệu và soạn mục này.
